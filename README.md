@@ -7,7 +7,7 @@ Keep **Linear**, **Jira**, and **Notion** within reach in the Orca ADE right sid
 | Field | Value |
 | --- | --- |
 | Plugin ID | `task-bridge` |
-| Version | `0.3.3` |
+| Version | `0.3.4` |
 | Orca Requirement | `>=1.4.256` |
 | Execution | `trusted-worker` (`pluginApi: 1`) |
 | UI Mode | Declarative host-rendered `components` (`@stablyai/orca-plugin-sdk/ui`) |
@@ -91,7 +91,8 @@ Task Bridge reuses Orca's native **Linear** and **Jira** integrations (no duplic
 ### 1. Multi-Provider Sync, Sprint Scope & Silent Failure Detection
 - **Zero-config Linear & Jira integration with deep hydration**: Reuses `orca linear` and `orca jira` authentication, hydrates full descriptions, Acceptance Criteria checklists, and bidirectional parent/subtask relationships (`orca linear issue <key> --children --depth 1` and `orca jira issue <key>`).
 - **Sprint (Jira) & Active Cycle (Linear) Scope**: Switch the **Scope** filter in **Queue** to **`Sprint`** to query your active Jira sprint via `orca jira search <sprintJql> --site <id>` (customizable via **`sprintJql`**, e.g. `project in (ENG, PLAT) AND sprint in openSprints()`) or your active Linear team cycle (`orca linear list-issues --cycle active`).
-- **Sprint Header & Multi-Sprint Grouping**: Parses the sprint name returned by `orca jira search` / `orca jira list` (`"sprint": "Sprint 42"`) and groups the queue by sprint when multiple open sprints are active across boards.
+- **Sprint Header, Multi-Sprint Grouping & Sprint Filter**: Parses the sprint name returned by `orca jira search` / `orca jira list` (`"sprint": "Sprint 42"`), groups the queue by sprint when multiple open sprints are active across boards, and lets you filter by sprint in 1 click from the **Open Sprints** card or the **Sprint Filter** dropdown.
+- **Automatic Cleanup of Completed (`Done`) Tasks**: Tasks marked as **Done** (either from Task Bridge or manually in Jira/Linear/Notion) are automatically hidden from active work queues (`Assigned`, `Sprint`, `Reported`, `All`) and dismissed from **Fleet**, appearing only when you select the **`Done`** tab.
 - **Unassigned in Sprint (`Assign to Me`)**: Derives the unassigned query directly from your configured `sprintJql` and lists unassigned tickets in the active sprint inside a collapsible **Unassigned in Sprint** section with a one-click **`Assign to Me`** button (`orca jira assignee set --to-id <accountId>`).
 - **Silent Jira Auth Failure vs. Query Error Detection**: When `orca jira connection` reports connected but sync returns 0 tickets, Task Bridge probes `orca jira project list` to distinguish a genuinely empty queue from an expired/revoked API token (`Jira Connection Warning`), while surfacing CLI query errors (`ok: false`, such as invalid `sprintJql`) directly as `Jira Query Error`.
 - **Configurable `syncLimit` & Limit Indicator**: Sync up to `50`, `100` (default), `200`, or `500` tickets per provider and see `Showing X (limit reached)` whenever results reach the configured limit.

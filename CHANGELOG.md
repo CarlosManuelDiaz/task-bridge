@@ -2,6 +2,13 @@
 
 All notable changes to Task Bridge are documented in this file.
 
+## [0.3.4] - 2026-11-28
+
+### Completed Task Hiding, External Jira Done Detection & Multi-Sprint Filter
+- **Hide `Done` tasks from active queues (`Assigned`, `Sprint`, `Reported`, `All`)**: Active queue views, the header ticket counter, the status bar, `activeSprints`, and the Workbench ticket selector now exclude `statusCategory === 'done'` tickets automatically so finished tasks only appear under the **`Done`** tab.
+- **Detect tasks marked as `Done` manually in Jira & auto-dismiss from Fleet**: When an open Jira ticket disappears from active `Sprint` search results (`statusCategory != Done`) because it was closed manually in Jira, `tasks.sync` probes `orca jira issue <KEY>` (supporting both `status.categoryKey` and `status.categoryName`), transitions its local status to `done`, and automatically dismisses it from **Fleet**. Marking a ticket `Done` inside Task Bridge also auto-dismisses it from **Fleet**.
+- **Filter by Sprint when multiple sprints are open**: Added a **Sprint Filter** dropdown (`All Sprints`, individual sprint names, `No Sprint`) in Queue and made each sprint pill inside the **Open Sprints** header card a clickable filter button that filters both assigned and `Unassigned in Sprint` tickets.
+
 ## [0.3.3] - 2026-11-22
 
 ### Security

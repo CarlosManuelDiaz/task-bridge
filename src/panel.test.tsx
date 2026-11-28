@@ -46,6 +46,13 @@ test('renders ticket queue, dispatches a worktree task, and transitions ticket t
   assert.ok(view.find({ text: 'Launch Worktree & Agent' }))
   await view.press({ text: 'Launch Worktree & Agent' })
 
+  // Mark ENG-408 Done in Workbench -> it must be hidden from active Queue and visible only in Done tab
+  await view.select({ label: 'Selected Ticket' }, 'jira:ENG-408')
+  await view.press({ text: 'Mark Done' })
+  await view.select({ label: 'Task Bridge Sections' }, 'queue')
+  assert.ok(view.find({ text: /2 tickets/ }), 'Header badge must count only active non-done tickets')
+  assert.equal(view.find({ text: 'Start ENG-408' }), null, 'Done ticket must be hidden from active Queue')
+
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   assert.deepEqual(view.refusals, [])

@@ -375,7 +375,7 @@ function mapPriority(raw: unknown): TaskPriority {
   return 'medium'
 }
 
-export const PLUGIN_VERSION = '0.3.3'
+export const PLUGIN_VERSION = '0.3.4'
 
 /**
  * Extracts structured Sprint / Cycle metadata from a Jira or Linear issue payload.
@@ -1259,7 +1259,9 @@ export function parseJiraTasksResult(result: unknown, siteId?: string | null): T
       String(statusObj?.name ?? (typeof row.status === 'string' ? row.status : 'To Do')),
       60
     )
-    const categoryKey = String(statusObj?.categoryKey ?? row.category ?? '')
+    const categoryKey = String(
+      statusObj?.categoryKey ?? statusObj?.categoryName ?? row.category ?? ''
+    )
     const statusCategory = mapStatusToCategory(statusName, categoryKey)
 
     const projObj =
@@ -1352,7 +1354,10 @@ export function parseJiraTasksResult(result: unknown, siteId?: string | null): T
         key: sKey,
         title: sanitizeUntrustedText(String(sObj.title ?? sObj.summary ?? sKey), 200),
         status: sStatus,
-        statusCategory: mapStatusToCategory(sStatus, String(sStatusObj?.categoryKey ?? '')),
+        statusCategory: mapStatusToCategory(
+          sStatus,
+          String(sStatusObj?.categoryKey ?? sStatusObj?.categoryName ?? '')
+        ),
         assignee: sanitizeUntrustedText(String(sObj.assignee ?? 'Unassigned'), 80)
       })
     }
@@ -4257,7 +4262,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
       })
 
-    await updateStatusBar(activeTask, tasks.length, fleet.length)
+    const activeNonDoneCount = tasks.filter((t) => t.statusCategory !== 'done').length
+    await updateStatusBar(activeTask, activeNonDoneCount, fleet.length)
 
     const availableAgents = detectAvailableAgentClis()
 
@@ -4267,6 +4273,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     const activeSprintsMap = new Map<string, SprintInfo>()
     for (const t of [...tasks, ...cachedUnassignedSprintTasks]) {
+      if (scope !== 'done' && t.statusCategory === 'done') continue
       if (t.sprint?.name) {
         const key = t.sprint.name.toLowerCase()
         if (!activeSprintsMap.has(key)) {
@@ -5079,6 +5086,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           ...(input.targetCategory === 'in_review' || input.targetCategory === 'done'
             ? { agentState: 'done' as const }
             : {}),
+          ...(input.targetCategory === 'done' ? { fleetDismissed: true } : {}),
           updatedAt: Date.now()
         }))) ?? existing
       const state = await broadcastState()
@@ -5119,6 +5127,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           ...(input.targetCategory === 'in_review' || input.targetCategory === 'done'
             ? { agentState: 'done' as const }
             : {}),
+          ...(input.targetCategory === 'done' ? { fleetDismissed: true } : {}),
           updatedAt: Date.now()
         }))) ?? existing
 
@@ -5444,6 +5453,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const importedItems: TaskItem[] = []
     let nextSyncTruncated = false
     let nextSyncTotalCount: number | null = null
+    let jiraSyncedCleanly = false
 
     // 1. Discover connected Jira sites AND fetch Jira issues via `orca jira list` / `orca jira search`
     if (providerFilter === 'all' || providerFilter === 'jira') {
@@ -5459,6 +5469,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         importedItems.push(...jiraRes.items)
         cachedJiraSyncStatus = jiraRes.syncStatus
         cachedJiraAuthWarning = jiraRes.authWarning
+        jiraSyncedCleanly =
+          jiraRes.syncStatus === 'ok' || jiraRes.syncStatus === 'empty'
         if (scope === 'sprint') {
           cachedUnassignedSprintTasks = jiraRes.unassignedSprintItems
         } else {
@@ -5521,7 +5533,49 @@ export default function activate(orca: OrcaWorkerApi): void {
           : null
 
     // Merge imported tasks with latest stored tasks inside the lock so concurrent approvePlan/dispatch edits are never clobbered (F1)
-    if (importedItems.length > 0) {
+    if (importedItems.length > 0 || jiraSyncedCleanly) {
+      const importedIds = new Set(importedItems.map((t) => t.id))
+      const refreshedMissingJiraById = new Map<string, TaskItem>()
+
+      // When a Jira ticket was previously open in storage (e.g. in Sprint scope where JQL has `statusCategory != Done`)
+      // and is no longer returned by the active sync because the user marked it Done manually in Jira,
+      // check `orca jira issue <KEY>` so its local status transitions cleanly to `done` and hides from active Queue & Fleet.
+      if (jiraSyncedCleanly && scope !== 'done' && cachedSelectedJiraSiteId) {
+        const missingOpenJira = storedTasks
+          .filter(
+            (t) =>
+              t.provider === 'jira' &&
+              t.statusCategory !== 'done' &&
+              !importedIds.has(t.id)
+          )
+          .slice(0, 6)
+        for (const missing of missingOpenJira) {
+          const safeKey = validateTicketKey(missing.key)
+          if (!safeKey) continue
+          const siteId = missing.externalWorkspaceId || cachedSelectedJiraSiteId
+          const detailAns = await runOrcaCli(
+            ['jira', 'issue', safeKey, '--site', siteId],
+            signal
+          )
+          const hydrated =
+            detailAns?.ok === true && detailAns.result
+              ? parseJiraTasksResult(detailAns.result, siteId)[0]
+              : undefined
+          if (hydrated) {
+            refreshedMissingJiraById.set(missing.id, hydrated)
+          } else if (scope === 'sprint') {
+            // In Sprint scope (`statusCategory != Done`), an issue omitted from open sprint results
+            // that produces no open detail response is treated as completed/removed from the active sprint.
+            refreshedMissingJiraById.set(missing.id, {
+              ...missing,
+              status: 'Done',
+              statusCategory: 'done',
+              updatedAt: Date.now()
+            })
+          }
+        }
+      }
+
       await withTasksLock(async () => {
         const latestStored = await readStoredTasks()
         const preservedFields: Array<keyof TaskItem> = [
@@ -5548,7 +5602,10 @@ export default function activate(orca: OrcaWorkerApi): void {
           'fleetDismissed'
         ]
         const mergedMap = new Map(latestStored.map((t) => [t.id, t]))
-        for (const item of importedItems) {
+        for (const item of [
+          ...importedItems,
+          ...Array.from(refreshedMissingJiraById.values())
+        ]) {
           const prev = mergedMap.get(item.id)
           if (prev) {
             const merged: Record<string, unknown> = { ...prev, ...item }
@@ -5561,6 +5618,16 @@ export default function activate(orca: OrcaWorkerApi): void {
                 delete merged[field]
               }
             }
+            // If the ticket was marked Done on the provider (e.g. manually in Jira/Linear) and has no live working/waiting agent,
+            // dismiss it from Fleet automatically so finished tasks do not pile up.
+            if (
+              item.statusCategory === 'done' &&
+              prev.agentState !== 'working' &&
+              prev.agentState !== 'waiting'
+            ) {
+              merged.agentState = 'done'
+              merged.fleetDismissed = true
+            }
             mergedMap.set(item.id, merged as unknown as TaskItem)
           } else {
             mergedMap.set(item.id, item)
@@ -5568,7 +5635,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
         await saveEffectiveTasks(Array.from(mergedMap.values()), false)
       })
-      await orca.storage.set(STORAGE_LAST_SYNCED_WITH_DATA_KEY, Date.now())
+      if (importedItems.length > 0) {
+        await orca.storage.set(STORAGE_LAST_SYNCED_WITH_DATA_KEY, Date.now())
+      }
     } else if (cachedJiraSyncStatus === 'auth_warning') {
       // Mark stored Jira tickets as potentially stale when Jira returns 0 tickets & 0 projects (0.2.1 #2)
       await withTasksLock(async () => {

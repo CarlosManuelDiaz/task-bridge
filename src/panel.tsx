@@ -88,6 +88,7 @@ const loaded = atom<boolean>(false)
 const activeTab = atom<string>('activeTab', 'queue', { persist: 'plugin' })
 const providerFilter = atom<string>('providerFilter', 'all', { persist: 'plugin' })
 const projectFilter = atom<string>('all')
+const sprintFilter = atom<string>('all')
 const searchQuery = atom<string>('')
 const selectedTaskId = atom<string | null>('selectedTaskId', null, { persist: 'plugin' })
 const statusMessage = atom<{ text: string; tone: Tone } | null>(null)
@@ -251,14 +252,31 @@ function hydrateRepoControls(next: TaskBridgeState, targetRepoId: string | null)
 function applyIncomingState(next: TaskBridgeState): void {
   set(bridgeState, next)
   set(loaded, true)
+  const visiblePool =
+    next.scope === 'done'
+      ? next.tasks.filter((t) => t.statusCategory === 'done')
+      : next.tasks.filter((t) => t.statusCategory !== 'done')
   const currentSelected = read(selectedTaskId)
   if (!currentSelected || !next.tasks.some((t) => t.id === currentSelected)) {
-    const fallback = next.activeTaskId ?? next.tasks[0]?.id ?? null
+    const activeCandidate =
+      next.activeTaskId && visiblePool.some((t) => t.id === next.activeTaskId)
+        ? next.activeTaskId
+        : null
+    const fallback = activeCandidate ?? visiblePool[0]?.id ?? next.tasks[0]?.id ?? null
     selectTaskId(fallback)
   }
   const currentProj = read(projectFilter)
   if (currentProj !== 'all' && !next.tasks.some((t) => t.project === currentProj)) {
     set(projectFilter, 'all')
+  }
+  const currentSprint = read(sprintFilter)
+  if (
+    currentSprint !== 'all' &&
+    currentSprint !== '__none__' &&
+    !visiblePool.some((t) => t.sprint?.name === currentSprint) &&
+    !(next.activeSprints ?? []).some((s) => s.name === currentSprint)
+  ) {
+    set(sprintFilter, 'all')
   }
   const selectedAfterFallback = read(selectedTaskId)
   const selectedTask = next.tasks.find((t) => t.id === selectedAfterFallback) ?? null
@@ -954,27 +972,72 @@ export default function Panel() {
   const tab = read(activeTab)
   const filter = read(providerFilter)
   const projFilter = read(projectFilter)
+  const spFilter = read(sprintFilter)
   const query = read(searchQuery).trim().toLowerCase()
   const banner = read(statusMessage)
 
-  const distinctProjects = Array.from(new Set(state.tasks.map((t) => t.project).filter(Boolean)))
+  const scopeBaseTasks = state.tasks.filter((task) =>
+    state.scope === 'done' ? task.statusCategory === 'done' : task.statusCategory !== 'done'
+  )
+  const activeNonDoneTasks = state.tasks.filter((task) => task.statusCategory !== 'done')
 
-  const filteredTasks = state.tasks.filter((task) => {
+  const distinctProjects = Array.from(
+    new Set(scopeBaseTasks.map((t) => t.project).filter(Boolean))
+  )
+  const distinctSprints = Array.from(
+    new Set([
+      ...(state.activeSprints ?? []).map((s) => s.name).filter(Boolean),
+      ...scopeBaseTasks.map((t) => t.sprint?.name).filter((n): n is string => Boolean(n))
+    ])
+  )
+
+  const filteredTasks = scopeBaseTasks.filter((task) => {
     if (filter !== 'all' && task.provider !== filter) return false
     if (projFilter !== 'all' && task.project !== projFilter) return false
-    if (state.scope === 'done' && task.statusCategory !== 'done') return false
+    if (spFilter !== 'all') {
+      if (spFilter === '__none__') {
+        if (task.sprint?.name) return false
+      } else if (task.sprint?.name?.toLowerCase() !== spFilter.toLowerCase()) {
+        return false
+      }
+    }
     if (!query) return true
     return (
       task.key.toLowerCase().includes(query) ||
       task.title.toLowerCase().includes(query) ||
       task.description.toLowerCase().includes(query) ||
-      task.assignee.toLowerCase().includes(query)
+      task.assignee.toLowerCase().includes(query) ||
+      (task.sprint?.name?.toLowerCase().includes(query) ?? false)
     )
   })
 
-  const currentTaskId = read(selectedTaskId) ?? state.activeTaskId ?? state.tasks[0]?.id ?? null
+  const filteredUnassignedSprintTasks = (state.unassignedSprintTasks ?? []).filter((uTask) => {
+    if (uTask.statusCategory === 'done') return false
+    if (projFilter !== 'all' && uTask.project !== projFilter) return false
+    if (spFilter !== 'all') {
+      if (spFilter === '__none__') return !uTask.sprint?.name
+      return uTask.sprint?.name?.toLowerCase() === spFilter.toLowerCase()
+    }
+    return true
+  })
+
+  const currentTaskId =
+    read(selectedTaskId) ??
+    (state.activeTaskId && activeNonDoneTasks.some((t) => t.id === state.activeTaskId)
+      ? state.activeTaskId
+      : null) ??
+    activeNonDoneTasks[0]?.id ??
+    state.tasks[0]?.id ??
+    null
   const selectedTask = state.tasks.find((t) => t.id === currentTaskId) ?? null
-  const activeTask = state.tasks.find((t) => t.id === state.activeTaskId) ?? null
+  const activeTask =
+    state.tasks.find((t) => t.id === state.activeTaskId && t.statusCategory !== 'done') ?? null
+  const workbenchSelectableTasks =
+    state.scope === 'done'
+      ? state.tasks
+      : state.tasks.filter(
+          (t) => t.statusCategory !== 'done' || (selectedTask && t.id === selectedTask.id)
+        )
 
   const selectedTaskRepo = selectedTask ? resolveTaskRepoInfo(state, selectedTask) : null
   const workbenchRepoCtx = getWorkbenchTargetRepoContext(state, selectedTask)
@@ -1051,7 +1114,7 @@ export default function Panel() {
           </Text>
         </Stack>
         <Row gap="xs" align="center">
-          <Badge tone="accent">{`${state.tasks.length} tickets`}</Badge>
+          <Badge tone="accent">{`${activeNonDoneTasks.length} tickets`}</Badge>
           {fleetItems.length > 0 ? (
             <Badge tone="success">{`${fleetItems.length} in flight`}</Badge>
           ) : null}
@@ -1194,17 +1257,32 @@ export default function Panel() {
               (state.activeSprints?.length ?? 0) > 1 ? (
                 <Card
                   title={`Open Sprints (${state.activeSprints!.length})`}
-                  description="Tickets grouped across active sprints"
+                  description="Click a sprint below to filter the queue"
                 >
                   <Row gap="xs" wrap>
+                    <Button
+                      size="xs"
+                      variant={spFilter === 'all' ? 'solid' : 'outline'}
+                      tone={spFilter === 'all' ? 'accent' : 'neutral'}
+                      onPress={() => set(sprintFilter, 'all')}
+                    >
+                      {`All Sprints (${scopeBaseTasks.length})`}
+                    </Button>
                     {state.activeSprints!.map((sp) => {
-                      const count = filteredTasks.filter(
+                      const count = scopeBaseTasks.filter(
                         (t) => t.sprint?.name?.toLowerCase() === sp.name.toLowerCase()
                       ).length
+                      const isSelected = spFilter.toLowerCase() === sp.name.toLowerCase()
                       return (
-                        <Badge key={sp.name} tone="accent">
+                        <Button
+                          key={sp.name}
+                          size="xs"
+                          variant={isSelected ? 'solid' : 'outline'}
+                          tone={isSelected ? 'accent' : 'neutral'}
+                          onPress={() => set(sprintFilter, isSelected ? 'all' : sp.name)}
+                        >
                           {`${sp.name} (${count})`}
-                        </Badge>
+                        </Button>
                       )
                     })}
                   </Row>
@@ -1226,7 +1304,7 @@ export default function Panel() {
               )
             ) : null}
 
-            <Row gap="xs">
+            <Row gap="xs" wrap>
               <Select
                 label="Provider Filter"
                 labelHidden
@@ -1249,6 +1327,22 @@ export default function Panel() {
                   ...distinctProjects.map((p) => ({ value: p, label: p }))
                 ]}
               />
+              {distinctSprints.length > 1 ||
+              (state.scope === 'sprint' && distinctSprints.length > 0) ? (
+                <Select
+                  label="Sprint Filter"
+                  labelHidden
+                  value={spFilter}
+                  onChange={(val) => set(sprintFilter, val)}
+                  options={[
+                    { value: 'all', label: 'All Sprints' },
+                    ...distinctSprints.map((sName) => ({ value: sName, label: sName })),
+                    ...(scopeBaseTasks.some((t) => !t.sprint?.name)
+                      ? [{ value: '__none__', label: 'No Sprint' }]
+                      : [])
+                  ]}
+                />
+              ) : null}
             </Row>
 
             <Input
@@ -1282,13 +1376,13 @@ export default function Panel() {
               </Row>
             ) : null}
 
-            {state.scope === 'sprint' && (state.unassignedSprintTasks?.length ?? 0) > 0 ? (
+            {state.scope === 'sprint' && filteredUnassignedSprintTasks.length > 0 ? (
               <Collapsible
-                title={`Unassigned in Sprint (${state.unassignedSprintTasks?.length ?? 0})`}
+                title={`Unassigned in Sprint (${filteredUnassignedSprintTasks.length})`}
                 defaultOpen
               >
                 <Stack gap="xs">
-                  {(state.unassignedSprintTasks ?? []).map((uTask) => (
+                  {filteredUnassignedSprintTasks.map((uTask) => (
                     <Box
                       key={uTask.id}
                       direction="row"
@@ -1684,7 +1778,7 @@ export default function Panel() {
                 onChange={(val) => {
                   selectTaskForWorkbench(val)
                 }}
-                options={state.tasks.map((t) => ({
+                options={workbenchSelectableTasks.map((t) => ({
                   value: t.id,
                   label: `[${t.key}] ${t.title}`
                 }))}

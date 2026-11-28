@@ -943,7 +943,7 @@ test('dispatch prefers real Git worktrees over empty-branch folders and surfaces
       'workspace.rename': { renamed: true },
       'notifications.show': { shown: true },
       'agent.launch': () => {
-        const err = new Error('Executable "gemini" not found on PATH') as Error & { code: string }
+        const err = new Error('Executable "codex" not found on PATH') as Error & { code: string }
         err.code = 'action_failed'
         throw err
       }
@@ -972,7 +972,7 @@ test('dispatch prefers real Git worktrees over empty-branch folders and surfaces
   try {
     const res = await worker.request('tasks.dispatch', {
       taskId: 'linear:LIN-142',
-      agent: 'gemini',
+      agent: 'codex',
       createWorktree: true
     })
 
@@ -984,7 +984,7 @@ test('dispatch prefers real Git worktrees over empty-branch folders and surfaces
 
     assert.equal(res.workspaceId, 'demo-repo::C:/mock-repos/demo-sandbox::wt-lin-142')
     assert.match(res.summary, /failed to launch/i)
-    assert.match(res.summary, /Executable "gemini" not found on PATH/)
+    assert.match(res.summary, /Executable "codex" not found on PATH/)
     const dispatchedTask = res.state.tasks.find((t) => t.id === 'linear:LIN-142')
     assert.equal(dispatchedTask?.agentState, 'blocked')
     assert.equal(
@@ -4400,6 +4400,148 @@ test('0.3.3: Jira completion comment is only posted after the status transition 
         targetCategory: 'shipped' as unknown as 'done'
       })
     )
+  } finally {
+    setCliRunnerForTests(null)
+    await worker.deactivate()
+  }
+})
+
+test('0.3.4: marks tickets closed manually in Jira as done on Sprint sync, removes finished tasks from Fleet, and excludes done tasks from active sprints', async () => {
+  let eng101DoneInJira = false
+  setCliRunnerForTests(async (args) => {
+    if (args[0] === 'jira' && args[1] === 'connection') {
+      return {
+        ok: true,
+        result: {
+          sites: [
+            {
+              id: 's1',
+              siteUrl: 'https://acme.atlassian.net',
+              email: 'alex@acme.com',
+              accountId: 'acc-alex-99',
+              displayName: 'Alex Rivera'
+            }
+          ],
+          selectedSiteId: 's1'
+        }
+      }
+    }
+    if (args[0] === 'jira' && args[1] === 'project' && args[2] === 'list') {
+      return { ok: true, result: [{ id: '100', key: 'ENG', name: 'Engineering' }] }
+    }
+    if (args[0] === 'jira' && args[1] === 'search') {
+      const jql = args[2] ?? ''
+      if (jql.includes('assignee is EMPTY')) {
+        return { ok: true, result: [] }
+      }
+      if (eng101DoneInJira) {
+        // Once ENG-101 is marked Done manually in Jira, `sprint in openSprints() AND ... AND statusCategory != Done` no longer returns it
+        return {
+          ok: true,
+          result: [
+            {
+              key: 'ENG-102',
+              summary: 'Remaining active task in Sprint 43',
+              status: { name: 'In Progress', categoryName: 'In Progress' },
+              project: { key: 'ENG' },
+              assignee: { displayName: 'Alex Rivera' },
+              sprint: 'Sprint 43'
+            }
+          ]
+        }
+      }
+      return {
+        ok: true,
+        result: [
+          {
+            key: 'ENG-101',
+            summary: 'Task in Sprint 42 to be closed in Jira',
+            status: { name: 'In Progress', categoryName: 'In Progress' },
+            project: { key: 'ENG' },
+            assignee: { displayName: 'Alex Rivera' },
+            sprint: 'Sprint 42'
+          },
+          {
+            key: 'ENG-102',
+            summary: 'Remaining active task in Sprint 43',
+            status: { name: 'In Progress', categoryName: 'In Progress' },
+            project: { key: 'ENG' },
+            assignee: { displayName: 'Alex Rivera' },
+            sprint: 'Sprint 43'
+          }
+        ]
+      }
+    }
+    if (args[0] === 'jira' && args[1] === 'issue') {
+      const key = args[2]
+      if (key === 'ENG-101' && eng101DoneInJira) {
+        return {
+          ok: true,
+          result: {
+            key: 'ENG-101',
+            title: 'Task in Sprint 42 to be closed in Jira',
+            status: { name: 'Finalizada', categoryName: 'Done' },
+            project: { key: 'ENG', name: 'Engineering' },
+            assignee: { displayName: 'Alex Rivera' },
+            sprint: 'Sprint 42'
+          }
+        }
+      }
+      return { ok: true, result: null }
+    }
+    if (args[0] === 'jira' && args[1] === 'status' && args[2] === 'list') {
+      return {
+        ok: true,
+        result: [{ id: '41', name: 'Done', to: { name: 'Done', categoryKey: 'done' } }]
+      }
+    }
+    if (args[0] === 'jira' && args[1] === 'status' && args[2] === 'set') {
+      return { ok: true, result: {} }
+    }
+    return { ok: true, result: {} }
+  })
+
+  const host = mockHost({
+    results: {
+      'workspace.readContext': null,
+      'workspace.list': { workspaces: [], truncated: false },
+      'notifications.show': null
+    }
+  })
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // 1. Initial Sprint sync has ENG-101 (Sprint 42) and ENG-102 (Sprint 43) both In Progress (in Fleet)
+    const sync1 = await worker.request('tasks.sync', { provider: 'jira', scope: 'sprint' })
+    assert.equal(sync1.state.fleet.length, 2)
+    assert.deepEqual(
+      sync1.state.activeSprints?.map((s) => s.name),
+      ['Sprint 42', 'Sprint 43']
+    )
+
+    // 2. User marks ENG-101 as Done manually in Jira web UI and clicks Sync in Task Bridge
+    eng101DoneInJira = true
+    const sync2 = await worker.request('tasks.sync', { provider: 'jira', scope: 'sprint' })
+    const eng101After = sync2.state.tasks.find((t) => t.key === 'ENG-101')
+    assert.equal(eng101After?.statusCategory, 'done', 'ENG-101 must be detected as done via jira issue probe')
+    assert.equal(
+      sync2.state.fleet.some((f) => f.key === 'ENG-101'),
+      false,
+      'ENG-101 marked Done in Jira must be automatically removed from Fleet'
+    )
+    assert.deepEqual(
+      sync2.state.activeSprints?.map((s) => s.name),
+      ['Sprint 43'],
+      'Sprint 42 has only Done tasks left so activeSprints must only list Sprint 43'
+    )
+
+    // 3. Transitioning ENG-102 to Done inside Task Bridge also dismisses it from Fleet automatically
+    const doneRes = await worker.request('tasks.transition', {
+      taskId: 'jira:ENG-102',
+      targetCategory: 'done'
+    })
+    assert.equal(doneRes.task.statusCategory, 'done')
+    assert.equal(doneRes.state.fleet.length, 0)
   } finally {
     setCliRunnerForTests(null)
     await worker.deactivate()
