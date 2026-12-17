@@ -245,6 +245,7 @@ const READ_ONLY_TOOLS_BY_AGENT: Record<string, ReadonlySet<string>> = {
   claude: SHARED_READ_ONLY_TOOLS,
   gemini: SHARED_READ_ONLY_TOOLS,
   codex: SHARED_READ_ONLY_TOOLS,
+  copilot: SHARED_READ_ONLY_TOOLS,
   cursor: SHARED_READ_ONLY_TOOLS,
   antigravity: SHARED_READ_ONLY_TOOLS
 }

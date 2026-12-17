@@ -2,6 +2,11 @@
 
 All notable changes to Task Bridge are documented in this file.
 
+## [0.3.5] - 2026-12-17
+
+### GitHub Copilot CLI Support
+- **GitHub Copilot coding agent (`#1`, thanks `@shplack`)**: Added `copilot` (`GitHub Copilot`) to the `defaultAgent` setting, `ALLOWED_AGENTS` allowlist, panel agent options, `PATH` CLI auto-detection (`copilot`), `selectAcReviewerAgent`, and native skill directory mapping (`.github/skills`, `.agents/skills`).
+
 ## [0.3.4] - 2026-11-28
 
 ### Completed Task Hiding, External Jira Done Detection & Multi-Sprint Filter

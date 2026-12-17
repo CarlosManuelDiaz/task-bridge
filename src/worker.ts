@@ -375,7 +375,7 @@ function mapPriority(raw: unknown): TaskPriority {
   return 'medium'
 }
 
-export const PLUGIN_VERSION = '0.3.4'
+export const PLUGIN_VERSION = '0.3.5'
 
 /**
  * Extracts structured Sprint / Cycle metadata from a Jira or Linear issue payload.

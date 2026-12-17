@@ -3,13 +3,13 @@
   "manifestVersion": 2,
   "id": "task-bridge",
   "name": "Task Bridge (Linear, Jira & Notion)",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "author": {
     "name": "Carlos Manuel Díaz",
     "url": "https://github.com/CarlosManuelDiaz"
   },
   "repository": "https://github.com/CarlosManuelDiaz/task-bridge",
-  "description": "Unified issue-to-worktree dispatcher for Linear, Jira, and Notion. Hydrates subtasks and Acceptance Criteria, auto-routes multi-repo workspaces via ticketPrefixes, reads CLAUDE.md/AGENTS.md guidelines, enforces Plan-First approval via tool hooks, monitors your In-Flight Fleet with Verify AC, In Review/Done transitions, comment feedback, and one-click Fleet/worktree cleanup.",
+  "description": "Unified issue-to-worktree dispatcher for Linear, Jira, and Notion across Claude Code, Codex, GitHub Copilot, Antigravity, Gemini CLI, and Cursor. Supports Sprint/Cycle queues, subtask fan-out, multi-repo routing, .task-bridge.json & SKILL.md workflows, Plan-First tool locks, Propose/Verify AC, unlinked worktree ticket creation, and live In-Flight Fleet cleanup.",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.256"

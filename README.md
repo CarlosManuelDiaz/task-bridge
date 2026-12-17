@@ -2,12 +2,12 @@
 
 ![Task Bridge — Linear, Jira & Notion to Isolated Worktrees](./assets/task-bridge-introduction.png)
 
-Keep **Linear**, **Jira**, and **Notion** within reach in the Orca ADE right sidebar. Browse assigned, reported, or all issues across providers, hydrate parent epics, subtasks, and Acceptance Criteria automatically, fan out child subtasks in parallel, route multi-repo workspaces via `ticketPrefixes`, apply each repo's `CLAUDE.md`/`AGENTS.md` guidelines and branch templates (`feature/{KEY}-{slug}`, `fix/{KEY}-{slug}`), enforce a Plan-First execution lock (`agent.tool.before`), monitor your live **In-Flight Fleet** with **Verify AC**, comment feedback, **`In Review` / `Done`** transitions, **`Clear Finished`** / **`Remove`**, and archive completed worktrees in one click.
+Keep **Linear**, **Jira**, and **Notion** within reach in the Orca ADE right sidebar across **Claude Code**, **Codex**, **GitHub Copilot**, **Antigravity (`agy`)**, **Gemini CLI**, and **Cursor CLI**. Browse **Assigned**, **Sprint / Cycle** (with multi-sprint filtering, unassigned sprint pickup, and automatic hiding of completed `Done` tasks), **Reported**, or **All** issues, hydrate parent epics, subtasks, and Acceptance Criteria automatically, fan out child subtasks in parallel, route multi-repo workspaces via `ticketPrefixes`, apply shared `.task-bridge.json`, `SKILL.md`, and `CLAUDE.md`/`AGENTS.md` workflows, enforce a Plan-First execution lock (`agent.tool.before`), draft or verify Acceptance Criteria (**Propose AC** / **Verify AC**), register unlinked worktrees as Jira tickets, monitor your live **In-Flight Fleet** with comment/PR feedback, and archive completed worktrees safely.
 
 | Field | Value |
 | --- | --- |
 | Plugin ID | `task-bridge` |
-| Version | `0.3.4` |
+| Version | `0.3.5` |
 | Orca Requirement | `>=1.4.256` |
 | Execution | `trusted-worker` (`pluginApi: 1`) |
 | UI Mode | Declarative host-rendered `components` (`@stablyai/orca-plugin-sdk/ui`) |
